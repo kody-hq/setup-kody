@@ -16,6 +16,7 @@ jobs:
           ./actionlint -color
       - name: Check action.yml
         run: |
+          # shellcheck disable=SC2016
           node -e '
             const fs = require("node:fs")
             const text = fs.readFileSync("action.yml", "utf8")
