@@ -41,6 +41,7 @@ jobs:
         env:
           INPUTS_JSON: ${{ toJSON(inputs) }}
         run: |
+          # shellcheck disable=SC2016
           node -e '
             const fs = require("node:fs")
             const dispatched = JSON.parse(process.env.INPUTS_JSON || "null")
