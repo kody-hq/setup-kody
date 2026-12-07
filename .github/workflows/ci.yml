@@ -1,0 +1,25 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: actionlint
+        run: |
+          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash) 1.7.7
+          ./actionlint -color
+      - name: Check action.yml
+        run: |
+          node -e '
+            const fs = require("node:fs")
+            const text = fs.readFileSync("action.yml", "utf8")
+            for (const key of ["org:", "profile:", "using: composite"]) {
+              if (!text.includes(key)) throw new Error(`action.yml is missing ${key}`)
+            }
+          '
