@@ -1,7 +1,10 @@
 name: E2E
-# Manual end-to-end run against a Kody deployment: exchange this job's GitHub
-# OIDC token for a profile token, then call Kody as that profile.
+# End-to-end run against a Kody deployment: exchange this job's GitHub OIDC
+# token for a profile token, then call Kody as that profile. Dispatch it by
+# hand, or push an e2e/* branch whose e2e.json holds the same inputs.
 on:
+  push:
+    branches: ["e2e/**"]
   workflow_dispatch:
     inputs:
       org:
@@ -28,28 +31,41 @@ jobs:
     runs-on: ubuntu-latest
     env:
       KODY_CLI_CREDENTIAL_STORE: file
-      KODY_MCP_URL: ${{ inputs.app-origin }}/mcp
-      ORG: ${{ inputs.org }}
-      PROFILE: ${{ inputs.profile }}
-      APP_ORIGIN: ${{ inputs.app-origin }}
-      API_URL: ${{ inputs.api-url }}
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Build the CLI from source
-        if: inputs.cli-ref != ''
+      - name: Read inputs
+        id: config
         env:
-          CLI_REF: ${{ inputs.cli-ref }}
+          INPUTS_JSON: ${{ toJSON(inputs) }}
         run: |
-          git clone --filter=blob:none https://github.com/kody-hq/kody.git kody
-          git -C kody checkout "$CLI_REF"
-          cd kody
+          node -e '
+            const fs = require("node:fs")
+            const dispatched = JSON.parse(process.env.INPUTS_JSON || "null")
+            const config = dispatched && dispatched.org ? dispatched : JSON.parse(fs.readFileSync("e2e.json", "utf8"))
+            const lines = []
+            for (const [key, name] of [["org", "ORG"], ["profile", "PROFILE"], ["app-origin", "APP_ORIGIN"], ["api-url", "API_URL"], ["cli-ref", "CLI_REF"]]) {
+              const value = String(config[key] ?? "")
+              if (/[\r\n]/.test(value)) throw new Error(`${key} must be one line`)
+              lines.push(`${name}=${value}`)
+            }
+            lines.push(`KODY_MCP_URL=${config["app-origin"]}/mcp`)
+            fs.appendFileSync(process.env.GITHUB_ENV, lines.join("\n") + "\n")
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `cli-ref=${config["cli-ref"] ?? ""}\n`)
+          '
+      - name: Build the CLI from source
+        if: steps.config.outputs.cli-ref != ''
+        run: |
+          git clone --filter=blob:none https://github.com/kody-hq/kody.git "$RUNNER_TEMP/kody"
+          cd "$RUNNER_TEMP/kody"
+          git checkout "$CLI_REF"
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build --workspace @kodycodes/cli
           npm install --global ./packages/cli
       - name: Install the CLI from npm
-        if: inputs.cli-ref == ''
+        if: steps.config.outputs.cli-ref == ''
         run: npm install --global --no-audit --no-fund @kodycodes/cli@latest
       - name: Exchange
         run: |
