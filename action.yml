@@ -1,0 +1,76 @@
+name: Setup Kody
+description: Install the Kody CLI and sign in as a Kody agent profile with this job's GitHub OIDC token. No stored Kody token.
+author: kody-hq
+branding:
+  icon: key
+  color: purple
+
+inputs:
+  org:
+    description: Kody org slug the profile belongs to.
+    required: true
+  profile:
+    description: Agent profile name or id to sign in as. The profile needs a trust rule that matches this workflow.
+    required: true
+  version:
+    description: "@kodycodes/cli version to install."
+    required: false
+    default: latest
+  api-url:
+    description: Kody API origin. Leave empty for the default.
+    required: false
+    default: ""
+  audience:
+    description: OIDC audience to request. Leave empty for the default, which names Kody and the org.
+    required: false
+    default: ""
+
+outputs:
+  token-id:
+    description: Id of the profile token Kody issued.
+    value: ${{ steps.exchange.outputs.token-id }}
+  expires-at:
+    description: When the profile token expires. The CLI exchanges again on its own after that.
+    value: ${{ steps.exchange.outputs.expires-at }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check OIDC permission
+      shell: bash
+      run: |
+        if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+          echo "::error title=setup-kody::This job cannot request a GitHub OIDC token. Add 'permissions: id-token: write' to the job."
+          exit 1
+        fi
+
+    - name: Install the Kody CLI
+      shell: bash
+      env:
+        KODY_CLI_VERSION: ${{ inputs.version }}
+      run: |
+        npm install --global --no-audit --no-fund "@kodycodes/cli@${KODY_CLI_VERSION}"
+        echo "KODY_CLI_CREDENTIAL_STORE=file" >> "$GITHUB_ENV"
+        kody --version
+
+    - name: Exchange the GitHub OIDC token for a Kody profile token
+      id: exchange
+      shell: bash
+      env:
+        KODY_CLI_CREDENTIAL_STORE: file
+        KODY_ORG: ${{ inputs.org }}
+        KODY_PROFILE: ${{ inputs.profile }}
+        KODY_API_URL_INPUT: ${{ inputs.api-url }}
+        KODY_AUDIENCE_INPUT: ${{ inputs.audience }}
+      run: |
+        args=(auth oidc --org "$KODY_ORG" --profile "$KODY_PROFILE" --json)
+        if [ -n "$KODY_API_URL_INPUT" ]; then args+=(--api-url "$KODY_API_URL_INPUT"); fi
+        if [ -n "$KODY_AUDIENCE_INPUT" ]; then args+=(--audience "$KODY_AUDIENCE_INPUT"); fi
+        result="$(kody "${args[@]}")"
+        node -e '
+          const out = JSON.parse(process.argv[1])
+          const fs = require("node:fs")
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `token-id=${out.token_id ?? ""}\nexpires-at=${out.expires_at ?? ""}\n`)
+          console.log(`Signed in to Kody as profile ${out.profile?.name ?? process.env.KODY_PROFILE} in ${process.env.KODY_ORG}, token expires ${out.expires_at}.`)
+        ' "$result"
+        echo "KODY_ORG=$KODY_ORG" >> "$GITHUB_ENV"
